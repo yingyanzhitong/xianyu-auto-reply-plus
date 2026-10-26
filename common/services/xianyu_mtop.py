@@ -45,7 +45,8 @@ _TOKEN_EXPIRED_MARKERS = (
 )
 
 # 触发验证/被挤爆/机器检测等风控标志（命中则应切换账号重试）
-_VALIDATE_MARKERS = (
+# 对外公开：发布账号能力检测需要判断「失败是否属于风控」，直接复用本元组避免两处维护出现漂移
+VALIDATE_MARKERS = (
     "FAIL_SYS_USER_VALIDATE",
     "RGV587",
     "FAIL_SYS_ILLEGAL_ACCESS",
@@ -274,7 +275,7 @@ async def mtop_call(
             }
 
         # 触发验证/被挤爆等风控：切换账号（同时回传 punish 验证链接，供远程过风控使用）
-        if any(marker in ret_msg for marker in _VALIDATE_MARKERS):
+        if any(marker in ret_msg for marker in VALIDATE_MARKERS):
             return {
                 "success": False, "account_invalid": True, "res": res_json,
                 "error": ret_msg or "触发验证/风控", "cookies_str": current_cookies,
@@ -287,11 +288,17 @@ async def mtop_call(
             "error": ret_msg or "调用失败", "cookies_str": current_cookies,
         }
 
-    # 尝试次数耗尽（令牌刷新仍失败或网络异常）
+    # 尝试次数耗尽。请求异常表示最后一次请求可能已经到达平台，调用方不能
+    # 把它当成可安全重试的明确失败，发布链路需要进入人工对账状态。
+    request_status_unknown = bool(last_error)
     return {
-        "success": False, "account_invalid": False, "res": None,
-        "error": last_error or "调用失败，重试次数过多", "cookies_str": current_cookies,
+        "success": False,
+        "account_invalid": False,
+        "res": None,
+        "error": last_error or "调用失败，重试次数过多",
+        "cookies_str": current_cookies,
+        "_request_status_unknown": request_status_unknown,
     }
 
 
-__all__ = ["mtop_call", "fetch_proxy_from_api", "extract_punish_url"]
+__all__ = ["mtop_call", "fetch_proxy_from_api", "extract_punish_url", "VALIDATE_MARKERS"]

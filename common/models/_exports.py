@@ -14,6 +14,9 @@ from common.models.default_reply import DefaultReply, DefaultReplyRecord
 from common.models.ai_chat_message import AIChatMessage
 from common.models.risk_control_log import XYRiskControlLog as RiskControlLog
 from common.models.account_login_log import XYAccountLoginLog
+from common.models.user_login_log import XYUserLoginLog
+from common.models.email_log import XYEmailLog
+from common.models.data_dictionary import XYDataDictionary
 from common.models.system_setting import SystemSetting
 from common.models.user_setting import UserSetting
 from common.models.notification_channel import NotificationChannel
@@ -64,6 +67,11 @@ from common.models.xy_delivery_block_rule import XYDeliveryBlockRule
 from common.models.xy_personal_blacklist import XYPersonalBlacklist
 from common.models.xy_platform_blacklist import XYPlatformBlacklist
 from common.models.chat_quick_phrase import ChatQuickPhrase
+from common.models.ai_listing_config import AiListingConfig
+from common.models.ai_listing_task import AiListingTask, AiListingTaskItem
+from common.models.auto_relist_rule import AutoRelistRule
+from common.models.auto_relist_event import AutoRelistEvent
+from common.models.relist_association_migration import RelistAssociationMigration
 
 __all__ = [
     "User",
@@ -79,6 +87,9 @@ __all__ = [
     "AIChatMessage",
     "RiskControlLog",
     "XYAccountLoginLog",
+    "XYUserLoginLog",
+    "XYEmailLog",
+    "XYDataDictionary",
     "SystemSetting",
     "UserSetting",
     "NotificationChannel",
@@ -133,4 +144,10 @@ __all__ = [
     "XYPersonalBlacklist",
     "XYPlatformBlacklist",
     "ChatQuickPhrase",
+    "AiListingConfig",
+    "AiListingTask",
+    "AiListingTaskItem",
+    "AutoRelistRule",
+    "AutoRelistEvent",
+    "RelistAssociationMigration",
 ]

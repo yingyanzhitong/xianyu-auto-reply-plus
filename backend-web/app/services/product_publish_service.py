@@ -13,6 +13,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.models.product_material import ProductMaterial
+from app.services.xianyu_item_snapshot import as_bool
 
 
 # ==================== 素材库服务 ====================
@@ -20,7 +21,11 @@ from common.models.product_material import ProductMaterial
 from common.utils.time_utils import safe_isoformat
 
 
-class MaterialSpecificationError(ValueError):
+class MaterialValidationError(ValueError):
+    """商品素材不符合保存规则。"""
+
+
+class MaterialSpecificationError(MaterialValidationError):
     """商品素材规格不符合保存规则。"""
 
 
@@ -133,9 +138,14 @@ class ProductMaterialService:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def create(self, user_id: int, data: dict) -> ProductMaterial:
-        """创建素材"""
+    async def create(
+        self,
+        user_id: int,
+        data: dict,
+    ) -> ProductMaterial:
+        """创建商品素材，平台分类字段按请求原样保存。"""
         data = _normalize_material_json(data)
+        shipping_method = str(data.get("shipping_method") or "free")
         material = ProductMaterial(
             user_id=user_id,
             title=data["title"],
@@ -158,9 +168,11 @@ class ProductMaterialService:
             specifications=data["specifications"],
             sku_rows=data["sku_rows"],
             quantity=int(data.get("quantity") or 1),
-            delivery_method=data.get("delivery_method", "express"),
-            shipping_method=data.get("shipping_method", "free"),
-            support_pickup=bool(data.get("support_pickup", False)),
+            # delivery_method 仅为兼容展示字段，实际发布由 shipping_method 决定。
+            delivery_method="pickup" if shipping_method == "none" else "express",
+            shipping_method=shipping_method,
+            # 兼容 API/历史调用可能传入的 "true"/"false" 字符串，避免 bool("false") 为 True。
+            support_pickup=as_bool(data.get("support_pickup", False)),
             postage=float(data.get("postage", 0)),
             address=data.get("address"),
             address_expected_text=data.get("address_expected_text"),
@@ -298,8 +310,13 @@ class ProductMaterialService:
         material_map = {row.id: row for row in rows}
         return [material_map[mid] for mid in material_ids if mid in material_map]
 
-    async def update(self, material_id: int, user_id: int = None, data: dict = None) -> Optional[ProductMaterial]:
-        """更新素材（user_id=None时管理员可操作任意素材）"""
+    async def update(
+        self,
+        material_id: int,
+        user_id: int = None,
+        data: dict = None,
+    ) -> Optional[ProductMaterial]:
+        """更新素材，平台分类字段按请求原样保存。"""
         data = data or {}
         material = await self.get(material_id, user_id)
         if not material:
@@ -323,7 +340,13 @@ class ProductMaterialService:
                 value = data[field]
                 if field in ("price", "original_price", "postage"):
                     value = float(value) if value else (None if field == "original_price" else 0)
+                elif field == "support_pickup":
+                    # 兼容表单/历史调用传入的布尔字符串，避免 bool("false") 被当作 True。
+                    value = as_bool(value)
                 setattr(material, field, value)
+
+        # 防止历史调用只更新 delivery_method 造成与实际运费方式不一致。
+        material.delivery_method = "pickup" if material.shipping_method == "none" else "express"
 
         await self.session.commit()
         await self.session.refresh(material)
@@ -362,6 +385,7 @@ class ProductMaterialService:
 
 def _material_to_dict(m: ProductMaterial) -> dict:
     """将素材模型转为字典"""
+    shipping_method = m.shipping_method or ("fixed" if m.postage else "free")
     return {
         "id": m.id,
         "user_id": m.user_id,
@@ -385,9 +409,10 @@ def _material_to_dict(m: ProductMaterial) -> dict:
         "specifications": m.specifications or [],
         "sku_rows": m.sku_rows or [],
         "quantity": m.quantity or 1,
-        "delivery_method": m.delivery_method,
-        "shipping_method": m.shipping_method or ("fixed" if m.postage else "free"),
-        "support_pickup": bool(m.support_pickup),
+        # shipping_method 是实际发布依据；兼容历史记录中的旧/空 delivery_method。
+        "delivery_method": "pickup" if shipping_method == "none" else "express",
+        "shipping_method": shipping_method,
+        "support_pickup": as_bool(m.support_pickup),
         "postage": float(m.postage) if m.postage is not None else 0,
         "address": m.address,
         "address_expected_text": m.address_expected_text,

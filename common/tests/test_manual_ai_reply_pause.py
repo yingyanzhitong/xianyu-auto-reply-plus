@@ -2,11 +2,19 @@
 from __future__ import annotations
 
 import ast
+from contextlib import asynccontextmanager
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "websocket"))
+
+from app.services.xianyu.resource_manager import AutoReplyPauseManager
+from app.services.xianyu.auto_reply_service import AutoReplyService
 
 
 def _function_source(path: Path, class_name: str, function_name: str) -> str:
@@ -22,14 +30,23 @@ def _function_source(path: Path, class_name: str, function_name: str) -> str:
 
 class ManualAiReplyPauseTest(unittest.TestCase):
     def test_pause_key_includes_account_buyer_and_item(self):
-        source = _function_source(
-            ROOT / "websocket/app/services/xianyu/resource_manager.py",
-            "AutoReplyPauseManager",
-            "pause_ai_reply_for_manual_message",
-        )
-        self.assertIn("self.buyer_contexts.get", source)
-        self.assertIn("self.paused_ai_contexts[(cookie_id, buyer_id, target_item_id)]", source)
-        self.assertIn("target_item_id = str(item_id or remembered_item_id).strip()", source)
+        manager = AutoReplyPauseManager()
+        with patch("app.services.xianyu.resource_manager.time.time", return_value=1000):
+            manager.remember_buyer_context("chat", "seller-a", "buyer", "item-a")
+            self.assertEqual(manager.pause_ai_reply_for_manual_message("chat", "seller-a", "", 10),
+                             ("buyer", "item-a"))
+            self.assertTrue(manager.is_ai_reply_paused("seller-a", "buyer", "item-a"))
+            for key in (("seller-b", "buyer", "item-a"), ("seller-a", "other", "item-a"),
+                        ("seller-a", "buyer", "item-b")):
+                self.assertFalse(manager.is_ai_reply_paused(*key))
+            self.assertFalse(manager.paused_chats)
+
+        with patch("app.services.xianyu.resource_manager.time.time", return_value=1300):
+            manager.pause_ai_reply_for_manual_message("chat", "seller-a", "item-a", 10)
+        with patch("app.services.xianyu.resource_manager.time.time", return_value=1601):
+            self.assertTrue(manager.is_ai_reply_paused("seller-a", "buyer", "item-a"))
+        with patch("app.services.xianyu.resource_manager.time.time", return_value=1901):
+            self.assertFalse(manager.is_ai_reply_paused("seller-a", "buyer", "item-a"))
 
     def test_ai_only_pause_is_configurable_and_checked_before_sending(self):
         schema = (ROOT / "common/schemas/ai_reply.py").read_text(encoding="utf-8")
@@ -67,6 +84,34 @@ class ManualAiReplyPauseTest(unittest.TestCase):
         self.assertIn("XYAutoReplyMessageLog.sender_user_id != normalized_seller_id", auto_reply)
         self.assertIn("await self._restore_buyer_context_from_logs(", auto_reply)
         self.assertIn("pause_manager.remember_buyer_context(", auto_reply)
+
+
+class ManualAiReplyRestartTest(unittest.IsolatedAsyncioTestCase):
+    async def test_restart_recovers_buyer_and_pauses_only_the_current_account_and_item(self):
+        manager = AutoReplyPauseManager()
+        service = object.__new__(AutoReplyService)
+        service.cookie_id = "seller-a"
+        service.xianyu_instance = SimpleNamespace(myid="seller-user")
+        session = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+            first=lambda: ("buyer", "item-a"))))
+
+        @asynccontextmanager
+        async def session_maker():
+            yield session
+
+        engine = SimpleNamespace(get_ai_settings=AsyncMock(return_value={
+            "manual_reply_ai_pause_enabled": True, "manual_reply_ai_pause_minutes": 10,
+        }))
+        payload = {}
+        with patch("app.services.xianyu.auto_reply_service.pause_manager", manager), patch(
+            "app.services.xianyu.auto_reply_service.async_session_maker", session_maker
+        ), patch("app.services.xianyu.ai_reply_engine.get_ai_reply_engine", return_value=engine):
+            self.assertTrue(await service._pause_ai_reply_after_manual_message("chat", "", payload))
+        self.assertTrue(manager.is_ai_reply_paused("seller-a", "buyer", "item-a"))
+        self.assertFalse(manager.is_ai_reply_paused("seller-b", "buyer", "item-a"))
+        self.assertFalse(manager.is_ai_reply_paused("seller-a", "buyer", "item-b"))
+        self.assertEqual(payload["context_snapshot"]["manual_reply_ai_pause_buyer_id"], "buyer")
+        self.assertEqual(payload["context_snapshot"]["manual_reply_ai_pause_item_id"], "item-a")
 
 
 if __name__ == "__main__":

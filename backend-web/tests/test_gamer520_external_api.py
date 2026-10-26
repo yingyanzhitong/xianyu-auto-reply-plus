@@ -379,6 +379,7 @@ class CardRelationItemTitleTests(unittest.IsolatedAsyncioTestCase):
             description=None,
             enabled=True,
             delay_seconds=0,
+            use_no_logistics_form=False,
             delivery_count=0,
             is_multi_spec=False,
             spec_name=None,

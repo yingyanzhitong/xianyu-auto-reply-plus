@@ -279,17 +279,17 @@ export function Sidebar({ systemName = '闲鱼管理系统' }: SidebarProps) {
             !showLabel ? 'justify-center px-2' : 'justify-between px-4'
           )}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-blue-500 flex items-center justify-center flex-shrink-0">
               <MessageSquare className="w-4 h-4 text-white" />
             </div>
             {showLabel && (
               <>
-                <span className="font-semibold text-sm text-slate-900 dark:text-white truncate max-w-[96px]">
+                <span className="font-semibold text-sm text-slate-900 dark:text-white truncate min-w-0">
                   {systemName}
                 </span>
                 <span
-                  className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                  className="flex-shrink-0 text-[11px] leading-none text-slate-500 dark:text-slate-400 whitespace-nowrap"
                   title={`当前版本 v${packageJson.version}`}
                 >
                   v{packageJson.version}

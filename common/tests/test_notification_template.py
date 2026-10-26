@@ -4,10 +4,19 @@ from common.utils.notification_template import (
     is_notification_type_enabled,
     render_notification_template,
     validate_notification_template,
+    validate_notification_templates,
 )
 
 
 class NotificationTemplateTest(unittest.TestCase):
+    def test_channel_validation_accepts_custom_placeholders_and_validates_daily_summary(self):
+        self.assertIsNone(validate_notification_templates({
+            "chat_template": "{{ai_reply_status}}|{{商品名称}}",
+            "daily_summary_template": "{{date}}|{{income}}",
+        }))
+        self.assertEqual(validate_notification_templates({"daily_summary_template": "{{invalid}}"}),
+                         "每日总结模板无效：不支持的占位符: invalid")
+
     def test_item_name_supports_english_and_chinese_placeholders(self):
         for template_type in ("chat", "delivery"):
             self.assertIsNone(validate_notification_template("{{商品名称}} / {{item_name}}", template_type))

@@ -25,12 +25,14 @@ class ScheduledDeliveryNotificationTest(unittest.IsolatedAsyncioTestCase):
                        "data": {"quantity_sent": 2, "quantity_requested": 2,
                                 "platform_shipping_confirmed": True}}
         self.lock = asyncio.Lock()
+        self.internal_token = "scheduled-delivery-test-token-00000000"
         live = SimpleNamespace(_order_locks={"order-1": self.lock})
         self.channel = {"enabled": True, "channel_type": "bark", "channel_config": {
             "device_key": "test-only", "delivery_enabled": True,
             "delivery_template": "{{account_id}}|{{商品名称}}|{{buyer_nick}}|{{amount}}|{{quantity}}|{{order_id}}|{{result}}",
         }}
         patches = [
+            ("app.api.deps.get_settings", {"return_value": SimpleNamespace(internal_api_token=self.internal_token)}),
             ("app.services.xianyu.cookie_manager.get_manager", {"return_value": SimpleNamespace(instances={self.request.account_id: live})}),
             ("common.db.compat.db_manager.get_order_by_id", {"return_value": {
                 "account_id": self.request.account_id, "buyer_fish_nick": "测试买家", "amount": "2.50", "quantity": 2,
@@ -56,9 +58,20 @@ class ScheduledDeliveryNotificationTest(unittest.IsolatedAsyncioTestCase):
     async def post_delivery(self, **changes):
         payload = self.request.model_copy(update=changes).model_dump()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://test") as client:
-            response = await client.post("/internal/orders/deliver", json=payload)
+            response = await client.post("/internal/orders/deliver", json=payload,
+                                         headers={"X-Internal-Token": self.internal_token})
         self.assertEqual(response.status_code, 200)
         return response.json()
+
+    async def test_missing_or_invalid_internal_token_rejects_delivery(self):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://test") as client:
+            for headers in ({}, {"X-Internal-Token": "wrong-token"}):
+                with self.subTest(headers=headers):
+                    response = await client.post("/internal/orders/deliver",
+                                                 json=self.request.model_dump(), headers=headers)
+                    self.assertEqual(response.status_code, 401)
+        self.deliver.assert_not_awaited()
+        self.send.assert_not_awaited()
 
     async def test_scheduled_http_result_uses_delivery_template_and_order_context(self):
         async def send(config, message):
