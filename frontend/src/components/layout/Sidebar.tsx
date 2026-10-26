@@ -32,7 +32,7 @@ import {
 import { useMenuVisibilityStore } from '@/store/menuVisibilityStore'
 import { useUIStore } from '@/store/uiStore'
 import { cn } from '@/utils/cn'
-import packageJson from '../../../package.json'
+import packageJson from '../../../../package.json'
 
 interface SidebarProps {
   systemName?: string

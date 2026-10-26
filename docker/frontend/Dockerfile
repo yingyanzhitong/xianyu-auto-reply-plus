@@ -9,7 +9,10 @@ FROM node:18-alpine AS builder
 # 配置国内镜像源
 RUN npm config set registry https://registry.npmmirror.com
 
-WORKDIR /app
+WORKDIR /app/frontend
+
+# 保留根项目元数据，侧边栏版本号直接读取根 package.json。
+COPY package.json /app/package.json
 
 # 复制依赖文件
 COPY frontend/package.json frontend/package-lock.json ./
@@ -34,7 +37,7 @@ RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories
 COPY docker/frontend/nginx.conf /etc/nginx/conf.d/default.conf
 
 # 复制构建产物（已混淆压缩，不含源码）
-COPY --from=builder /app/dist /usr/share/nginx/html
+COPY --from=builder /app/frontend/dist /usr/share/nginx/html
 
 # 暴露端口
 EXPOSE 80
