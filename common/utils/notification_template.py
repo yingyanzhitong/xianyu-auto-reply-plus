@@ -72,9 +72,12 @@ _PLACEHOLDER_RE = re.compile(r"{{\s*([A-Za-z_][A-Za-z0-9_]*|商品名称)\s*}}")
 
 
 def is_notification_type_enabled(config_data: Mapping[str, Any] | None, notification_type: str) -> bool:
-    """旧渠道继续接收原有通知；每日总结需主动开启。"""
+    """旧渠道的系统信息沿用聊天开关；每日总结需主动开启。"""
+    config_data = config_data or {}
+    if notification_type == "system":
+        return config_data.get("system_enabled", config_data.get("chat_enabled", True)) is True
     default = notification_type != "daily_summary"
-    return (config_data or {}).get(f"{notification_type}_enabled", default) is True
+    return config_data.get(f"{notification_type}_enabled", default) is True
 
 
 def validate_notification_template(template: Any, template_type: str) -> str | None:

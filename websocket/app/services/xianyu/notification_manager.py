@@ -28,6 +28,7 @@ from common.utils.notification_utils import (
 from common.services.token_api_mode import TOKEN_API_NAMES
 from common.utils.text_utils import safe_str
 from common.utils.notification_context import get_notification_item_name
+from common.utils.notification_message import get_chat_notification_type
 from common.utils.notification_template import is_notification_type_enabled, render_notification_template
 
 
@@ -148,6 +149,7 @@ class NotificationManager:
                 notifications,
                 notification_msg,
                 template_type="chat",
+                notification_type=get_chat_notification_type(send_message),
                 template_context={
                     "account": account_desc,
                     "account_id": self.cookie_id,
@@ -436,7 +438,8 @@ class NotificationManager:
         return False
 
     async def _send_to_channels(self, notifications: list, message: str, attachment_path: str = None,
-                                template_type: str = None, template_context: dict = None) -> bool:
+                                template_type: str = None, template_context: dict = None,
+                                notification_type: str = None) -> bool:
         """发送通知到各个渠道
         
         Args:
@@ -460,7 +463,8 @@ class NotificationManager:
 
             try:
                 config_data = parse_notification_config(channel_config)
-                if template_type and not is_notification_type_enabled(config_data, template_type):
+                enabled_type = notification_type or template_type
+                if enabled_type and not is_notification_type_enabled(config_data, enabled_type):
                     continue
                 logger.info(f"📱 解析后配置: {config_data}")
                 channel_message = render_notification_template(

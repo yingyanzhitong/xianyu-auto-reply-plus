@@ -33,6 +33,12 @@ class NotificationTemplateTest(unittest.TestCase):
         self.assertFalse(is_notification_type_enabled({}, "daily_summary"))
         self.assertTrue(is_notification_type_enabled({"daily_summary_enabled": True}, "daily_summary"))
 
+    def test_system_switch_inherits_legacy_chat_setting_until_explicitly_configured(self):
+        self.assertTrue(is_notification_type_enabled({}, "system"))
+        self.assertFalse(is_notification_type_enabled({"chat_enabled": False}, "system"))
+        self.assertTrue(is_notification_type_enabled({"chat_enabled": False, "system_enabled": True}, "system"))
+        self.assertFalse(is_notification_type_enabled({"chat_enabled": True, "system_enabled": False}, "system"))
+
     def test_daily_summary_template_keeps_zero_values(self):
         self.assertEqual(render_notification_template(
             {"daily_summary_template": "{{date}}|{{order_count}}|{{income}}|{{chat_count}}"},

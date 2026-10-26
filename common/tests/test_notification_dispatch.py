@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 
@@ -17,6 +18,74 @@ class NotificationDispatchTest(unittest.IsolatedAsyncioTestCase):
         item_patch = patch("common.db.compat.db_manager.get_item_info", return_value={"item_title": "测试商品"})
         self.item_lookup = item_patch.start()
         self.addCleanup(item_patch.stop)
+
+    async def test_chat_and_system_switches_are_independent_in_both_senders(self):
+        settings = [
+            ({}, True, True),
+            ({"chat_enabled": False}, False, False),
+            ({"chat_enabled": False, "system_enabled": True}, False, True),
+            ({"chat_enabled": True, "system_enabled": False}, True, False),
+            ({"chat_enabled": False, "system_enabled": False}, False, False),
+        ]
+        messages = [
+            ("你好", False),
+            ("https://example.com/buyer-photo.jpg", False),
+            ("请问待付款订单能取消吗", False),
+            ("[我已拍下，待付款]", True),
+            ("买家已拍下，待付款", True),
+            ("[买家申请退款]", True),
+        ]
+        for sender in ("auto_reply", "manager"):
+            for index, (settings_config, chat_enabled, system_enabled) in enumerate(settings):
+                config = {**settings_config, "chat_template": "{{message}}|{{商品名称}}"}
+                with patch("common.db.compat.db_manager.get_account_notifications", return_value=[
+                    {"enabled": True, "channel_type": "bark", "channel_config": config}
+                ]), patch("common.db.compat.db_manager.get_cookie_details", return_value={}), patch(
+                    "common.db.compat.db_manager.get_message_filter_keywords", return_value=[]
+                ), patch("common.utils.notification_utils.send_bark_notification", new=AsyncMock()) as auto_send, patch(
+                    "app.services.xianyu.notification_manager.send_bark_notification", new=AsyncMock()
+                ) as manager_send:
+                    account_id = f"seller-kind-{sender}-{index}"
+                    service = AutoReplyService(account_id, SimpleNamespace(myid="seller"))
+                    manager = NotificationManager(account_id)
+                    send = auto_send if sender == "auto_reply" else manager_send
+                    for message, is_system in messages:
+                        with self.subTest(sender=sender, config=settings_config, message=message):
+                            send.reset_mock()
+                            if sender == "auto_reply":
+                                await service._send_notification("买家", "buyer", message, "chat", "item", "时间")
+                            else:
+                                await manager.send_notification("买家", "buyer", message, "item", "chat")
+                            should_notify = system_enabled if is_system else chat_enabled
+                            if should_notify:
+                                send.assert_awaited_once()
+                                self.assertEqual(send.await_args.args[1], f"{message}|测试商品")
+                            else:
+                                send.assert_not_awaited()
+
+    async def test_pending_payment_notification_keeps_chat_log_and_skips_auto_reply(self):
+        service = AutoReplyService("seller", SimpleNamespace(myid="seller"))
+        service.get_filter_keywords = AsyncMock(return_value=[])
+        service.get_reply = AsyncMock()
+        service._record_auto_reply_log = AsyncMock()
+        config = {"chat_enabled": False, "system_enabled": True}
+        with patch("common.db.compat.db_manager.get_account_notifications", return_value=[
+            {"enabled": True, "channel_type": "bark", "channel_config": config}
+        ]), patch("common.db.compat.db_manager.get_cookie_details", return_value={}), patch(
+            "common.utils.notification_utils.send_bark_notification", new=AsyncMock()
+        ) as send:
+            message = "[我已拍下，待付款]"
+            payload = {"send_user_id": "buyer", "send_message": message, "chat_id": "chat", "item_id": "item"}
+            await service.handle_chat_message(payload, None)
+            send.assert_awaited_once()
+            self.assertIn(message, send.await_args.args[1])
+            service.get_reply.assert_not_awaited()
+            self.assertEqual(service._record_auto_reply_log.await_args.args[0]["source_message"], message)
+
+            send.reset_mock()
+            service.get_filter_keywords.return_value = ["待付款"]
+            await service.handle_chat_message(payload, None)
+            send.assert_not_awaited()
 
     async def test_type_switch_only_suppresses_selected_type(self):
         manager = NotificationManager("seller")

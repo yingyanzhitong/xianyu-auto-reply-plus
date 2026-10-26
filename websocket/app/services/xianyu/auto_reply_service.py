@@ -36,6 +36,9 @@ from common.db.session import async_session_maker
 from common.db.redis_client import distributed_lock
 from common.utils.default_reply_api import call_reply_api
 from common.utils.notification_context import get_notification_item_name
+from common.utils.notification_message import (
+    SYSTEM_MESSAGES_TO_SKIP, AUTO_DELIVERY_KEYWORDS, get_chat_notification_type,
+)
 from common.utils.notification_template import is_notification_type_enabled, render_notification_template
 from common.services.remote_location_message_api import (
     RemoteLocationMessageError,
@@ -60,52 +63,8 @@ class AutoReplyService:
     7. 默认回复(支持只回复一次)
     """
     
-    # 需要跳过自动回复的系统消息列表（参照旧框架message_handler_core.py）
-    # 这些消息不需要自动回复
-    # 注意：评价消息需要单独处理自动评价，不在此处跳过
-    SYSTEM_MESSAGES_TO_SKIP = [
-        '[我已拍下，待付款]',
-        '[你关闭了订单，钱款已原路退返]',
-        '[不想宝贝被砍价?设置不砍价回复  ]',
-        'AI正在帮你回复消息，不错过每笔订单',
-        '发来一条消息',
-        '发来一条新消息',
-        '卖家人不错？送Ta闲鱼小红花',
-        '你人真不错，送你闲鱼小红花',
-        '[你已确认收货，交易成功]',
-        '[买家确认收货，交易成功]',  # 确认收货消息由评价请求统一触发，此处跳过自动回复
-        '买家已确认收货，交易成功',
-        '[你已发货]',
-        '已发货',
-        '[注意！小心假客服骗钱！]',
-        '「我将「退货退款」修改为「退款」」',
-        '订单已签收',
-        '有蚂蚁森林能量可领',
-        # 评价相关消息（评价请求消息需要单独处理自动评价）
-        # '快给ta一个评价吧~' 需要单独处理，不在此处跳过
-        # '快给ta一个评价吧～' 需要单独处理，不在此处跳过
-        '[我完成了评价]',
-        '我完成了评价',
-        # 退款相关消息
-        '[退款成功，钱款已原路退返]',
-        '[买家申请退款]',
-        '[卖家同意退款]',
-        # 系统提示消息
-        '温馨提醒：商品信息近期有过变更',
-        '查看商品详情',
-    ]
-    
-    # 自动发货触发关键词（参照旧框架utils.py）
-    # 这些消息应该触发自动发货，而不是自动回复
-    AUTO_DELIVERY_KEYWORDS = [
-        '[我已付款，等待你发货]',
-        '[已付款，待发货]',
-        '我已付款，等待你发货',
-        '[记得及时发货]',
-        # 上门自提订单的付款提醒（自提单不会出现"等待你发货"文案），同样需要触发发货
-        '[我已付款，请添加自提信息]',
-        '我已付款，请添加自提信息',
-    ]
+    SYSTEM_MESSAGES_TO_SKIP = SYSTEM_MESSAGES_TO_SKIP
+    AUTO_DELIVERY_KEYWORDS = AUTO_DELIVERY_KEYWORDS
 
     # Same-scope keyword priority. Item-specific rules are still evaluated
     # before common rules by get_keyword_reply().
@@ -678,6 +637,7 @@ class AutoReplyService:
                         chat_id=chat_id,
                         item_id=item_id,
                         msg_time=msg_time,
+                        is_system_message=True,
                     )
                 return
             
@@ -698,6 +658,7 @@ class AutoReplyService:
                         chat_id=chat_id,
                         item_id=item_id,
                         msg_time=msg_time,
+                        is_system_message=True,
                     )
                 return
             
@@ -1101,6 +1062,7 @@ class AutoReplyService:
         reply: str = "",
         ai_reply: str = "",
         ai_reply_status: str = "",
+        is_system_message: bool = False,
     ) -> None:
         """发送消息通知
         
@@ -1114,6 +1076,7 @@ class AutoReplyService:
             reply: 实际自动回复内容（文本或图片地址）
             ai_reply: 大模型生成的回复内容；非 AI 回复时为空
             ai_reply_status: AI 回复禁止或暂停状态
+            is_system_message: 是否已识别为平台系统信息
         """
         try:
             from common.db.compat import db_manager
@@ -1167,6 +1130,10 @@ class AutoReplyService:
                 "time": msg_time or time.strftime('%Y-%m-%d %H:%M:%S'),
             }
             
+            notification_type = get_chat_notification_type(
+                send_message, is_system_message=is_system_message,
+            )
+
             # 发送通知到各渠道
             for notification in notifications:
                 try:
@@ -1191,7 +1158,7 @@ class AutoReplyService:
                     )
                     
                     config_data = parse_notification_config(channel_config)
-                    if not is_notification_type_enabled(config_data, "chat"):
+                    if not is_notification_type_enabled(config_data, notification_type):
                         continue
                     channel_message = render_notification_template(
                         config_data,

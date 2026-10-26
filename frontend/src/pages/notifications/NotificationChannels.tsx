@@ -107,6 +107,9 @@ const channelTypes = [
 type ChannelType = typeof channelTypes[number]['type']
 
 type NotificationTemplateType = 'chat' | 'delivery' | 'account' | 'daily_summary'
+type NotificationType = NotificationTemplateType | 'system'
+
+const notificationTypes: NotificationType[] = ['chat', 'system', 'delivery', 'account', 'daily_summary']
 
 const templateConfigKeys: Record<NotificationTemplateType, string> = {
   chat: 'chat_template',
@@ -115,8 +118,9 @@ const templateConfigKeys: Record<NotificationTemplateType, string> = {
   daily_summary: 'daily_summary_template',
 }
 
-const defaultNotificationEnabled: Record<NotificationTemplateType, boolean> = {
+const defaultNotificationEnabled: Record<NotificationType, boolean> = {
   chat: true,
+  system: true,
   delivery: true,
   account: true,
   daily_summary: false,
@@ -260,7 +264,7 @@ const splitTemplateConfig = (config?: Record<string, unknown>) => {
   const enabled = { ...defaultNotificationEnabled }
 
   for (const [key, value] of Object.entries(config || {})) {
-    const enabledType = templateDefinitions.find((definition) => `${definition.type}_enabled` === key)?.type
+    const enabledType = notificationTypes.find((type) => `${type}_enabled` === key)
     if (enabledType) {
       enabled[enabledType] = value === true
       continue
@@ -275,7 +279,36 @@ const splitTemplateConfig = (config?: Record<string, unknown>) => {
     }
   }
 
+  if (config?.system_enabled === undefined) {
+    enabled.system = enabled.chat
+  }
+
   return { templates, channelConfig, enabled }
+}
+
+function NotificationToggle({ label, enabled, onToggle, showLabel = true }: {
+  label: string; enabled: boolean; onToggle: () => void; showLabel?: boolean
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      {showLabel && <span className="text-sm text-slate-700 dark:text-slate-200">{label}</span>}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-label={`启用${label}`}
+        onClick={onToggle}
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+          enabled ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-600'
+        }`}
+      >
+        <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+          enabled ? 'translate-x-5' : 'translate-x-1'
+        }`} />
+      </button>
+      <span className="text-xs text-slate-500 dark:text-slate-400">{enabled ? '已启用' : '已关闭'}</span>
+    </div>
+  )
 }
 
 const channelTypeLabels: Record<string, string> = Object.fromEntries(
@@ -454,8 +487,10 @@ export function NotificationChannels() {
         }
       }
 
+      for (const type of notificationTypes) {
+        config[`${type}_enabled`] = formNotificationEnabled[type]
+      }
       for (const definition of templateDefinitions) {
-        config[`${definition.type}_enabled`] = formNotificationEnabled[definition.type]
         delete config[templateConfigKeys[definition.type]]
         const template = formTemplates[definition.type]
         const validationError = getTemplateValidationError(template, definition.type)
@@ -691,27 +726,38 @@ export function NotificationChannels() {
                   </div>
                   {templateDefinitions.map((definition) => (
                     <div key={definition.type}>
-                      <div className="flex items-center gap-3 mb-1">
+                      <div className="flex flex-wrap items-center gap-3 mb-1">
                         <label htmlFor={`notification-template-${definition.type}`} className="text-sm font-medium text-slate-700 dark:text-slate-200">{definition.label}</label>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={formNotificationEnabled[definition.type]}
-                          aria-label={`启用${definition.label.replace('模板', '通知')}`}
-                          onClick={() => setFormNotificationEnabled((enabled) => ({
-                            ...enabled,
-                            [definition.type]: !enabled[definition.type],
-                          }))}
-                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                            formNotificationEnabled[definition.type] ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-600'
-                          }`}
-                        >
-                          <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                            formNotificationEnabled[definition.type] ? 'translate-x-5' : 'translate-x-1'
-                          }`} />
-                        </button>
-                        <span className="text-xs text-slate-500 dark:text-slate-400">{formNotificationEnabled[definition.type] ? '已启用' : '已关闭'}</span>
+                        {definition.type !== 'chat' && (
+                          <NotificationToggle
+                            label={definition.label.replace('模板', '通知')}
+                            showLabel={false}
+                            enabled={formNotificationEnabled[definition.type]}
+                            onToggle={() => setFormNotificationEnabled((enabled) => ({
+                              ...enabled,
+                              [definition.type]: !enabled[definition.type],
+                            }))}
+                          />
+                        )}
                       </div>
+                      {definition.type === 'chat' && (
+                        <div className="space-y-2 mb-2">
+                          {(['chat', 'system'] as const).map((type) => (
+                            <NotificationToggle
+                              key={type}
+                              label={type === 'chat' ? '普通聊天' : '系统信息'}
+                              enabled={formNotificationEnabled[type]}
+                              onToggle={() => setFormNotificationEnabled((enabled) => ({
+                                ...enabled,
+                                [type]: !enabled[type],
+                              }))}
+                            />
+                          ))}
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            系统信息包括“我已拍下，待付款”等平台交易提醒；两类通知独立启用，共用下方模板。
+                          </p>
+                        </div>
+                      )}
                       {definition.type === 'daily_summary' && (
                         <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">
                           每天北京时间 10:00，汇总此渠道已启用订阅账号前一天 00:00–24:00 的数据。订单按下单时间统计，收入为已付款且未退款订单金额；聊天数为买家会话数。
