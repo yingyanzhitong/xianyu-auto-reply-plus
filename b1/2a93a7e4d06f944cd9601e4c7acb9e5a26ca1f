@@ -1,0 +1,46 @@
+CHANGELOG.md
+  s_89c4f5e87fe944::t_1dbaed53526c24 3-8
+common/tests/test_notification_template.py
+  s_89c4f5e87fe944::t_ed10b190e5c532 36-41
+package.json
+  s_89c4f5e87fe944::t_1dbaed53526c24 3
+common/utils/notification_message.py
+  s_89c4f5e87fe944::t_162e39d4d001a4 1-68
+common/utils/notification_template.py
+  s_89c4f5e87fe944::t_daf245da69915f 75-78,80
+websocket/app/services/xianyu/auto_reply_service.py
+  s_89c4f5e87fe944::t_162e39d4d001a4 39-41,66-67,640,661,1065,1079,1133-1136,1161
+websocket/app/services/xianyu/notification_manager.py
+  s_89c4f5e87fe944::t_daf245da69915f 31,152,441-442,466-467
+frontend/src/pages/notifications/NotificationChannels.tsx
+  s_89c4f5e87fe944::t_e909b1841add71 110-113,121,123,267,280-283,292-293,295-313,490-492,729,731-733,735-741,743-760
+  s_89c4f5e87fe944::t_ed10b190e5c532 289-291,294,734
+frontend/package.json
+  s_89c4f5e87fe944::t_1dbaed53526c24 4
+common/tests/test_notification_dispatch.py
+  s_89c4f5e87fe944::t_ed10b190e5c532 4,21-58,61-88
+  s_89c4f5e87fe944::t_2373a2c5f3aecc 59-60
+frontend/package-lock.json
+  s_89c4f5e87fe944::t_8ef2a8630339e3 3,9
+package-lock.json
+  s_89c4f5e87fe944::t_338e5dd408b2b9 3,9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b12a93a7e4d06f944cd9601e4c7acb9e5a26ca1f",
+  "prompts": {},
+  "logical_commit_id": "b12a93a7e4d06f944cd9601e4c7acb9e5a26ca1f",
+  "sessions": {
+    "s_89c4f5e87fe944": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a16791-765d-7f50-90e9-824d100f05b0",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "masongzhi <angel001ma@gmail.com>",
+      "total_additions": 247,
+      "total_deletions": 78
+    }
+  }
+}
