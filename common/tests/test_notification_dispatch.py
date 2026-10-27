@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "websocket"))
 
 from app.services.xianyu.notification_manager import NotificationManager  # noqa: E402
 from app.services.xianyu.auto_reply_service import AutoReplyService  # noqa: E402
+from app.services.xianyu.xianyu_async import XianyuAsync  # noqa: E402
 
 
 class NotificationDispatchTest(unittest.IsolatedAsyncioTestCase):
@@ -287,6 +288,134 @@ class NotificationDispatchTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(email_send.await_args.args[1], "需要验证: 请完成人脸验证")
         self.assertEqual(email_send.await_args.args[2], "/tmp/captcha.png")
+
+
+class PaidDeliveryRoutingTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.live = object.__new__(XianyuAsync)
+        self.live.cookie_id = "seller-paid-routing"
+        self.live.myid = "seller-user"
+        self.live._process_order_status = AsyncMock()
+        self.live._process_refund_status = AsyncMock()
+        self.live.is_auto_confirm_enabled = lambda: self.auto_confirm
+        self.live.is_only_send_card_enabled = lambda: False
+        self.live._extract_order_id = lambda message: "order-paid"
+        self.live._record_auto_confirm_disabled_reason = AsyncMock()
+        self.auto_confirm = True
+        self.route = "chat"
+        self.callbacks = {}
+        self.handler = SimpleNamespace(
+            set_chat_message_handler=lambda callback: self.callbacks.update(chat=callback),
+            set_card_message_handler=lambda callback: None,
+            set_card_update_message_handler=lambda callback: self.callbacks.update(card_update=callback),
+            handle_message=AsyncMock(side_effect=self.dispatch),
+        )
+        self.service = AutoReplyService(self.live.cookie_id, self.live)
+        self.service.get_filter_keywords = AsyncMock(return_value=[])
+        self.service.get_reply = AsyncMock()
+        self.service._record_auto_reply_log = AsyncMock()
+        self.live._handle_auto_delivery_from_message = AsyncMock(side_effect=self.deliver_successfully)
+        self.payload = {
+            "send_user_id": "buyer", "send_user_name": "测试买家", "chat_id": "chat-paid",
+            "item_id": "item-paid", "msg_time": "2026-10-27 12:00:00",
+            "send_message": "[我已付款，等待你发货]", "is_plain_text": False,
+            "raw_message": {},
+        }
+        self.config = {
+            "chat_enabled": False, "system_enabled": True, "delivery_enabled": True,
+            "chat_template": "系统|{{message}}", "delivery_template": "结果|{{result}}",
+        }
+        self.messages = []
+        patches = [
+            ("app.services.xianyu.message_handler.MessageHandler", {"return_value": self.handler}),
+            ("app.services.xianyu.auto_reply_service.AutoReplyService", {"return_value": self.service}),
+            ("common.db.compat.db_manager.get_account_notifications", {"return_value": [
+                {"enabled": True, "channel_type": "bark", "channel_config": self.config},
+            ]}),
+            ("common.db.compat.db_manager.get_cookie_details", {"return_value": {}}),
+            ("common.db.compat.db_manager.get_item_info", {"return_value": {"item_title": "测试商品"}}),
+            ("common.db.compat.db_manager.get_message_filter_keywords", {"return_value": []}),
+            ("common.db.compat.db_manager.get_order_by_id", {"return_value": {"quantity": 1}}),
+            ("common.utils.notification_utils.send_bark_notification", {"new": AsyncMock(side_effect=self.record_notification)}),
+            ("app.services.xianyu.notification_manager.send_bark_notification", {"new": AsyncMock(side_effect=self.record_notification)}),
+        ]
+        for target, kwargs in patches:
+            patcher = patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def dispatch(self, message, websocket):
+        await self.callbacks[self.route](self.payload, websocket)
+
+    async def record_notification(self, config, message):
+        self.messages.append(message)
+        return True
+
+    async def deliver_successfully(self, parsed_message, websocket):
+        await NotificationManager(self.live.cookie_id).send_delivery_failure_notification(
+            "测试买家", "buyer", "item-paid", "发货成功", "chat-paid", order_id="order-paid",
+        )
+
+    async def test_both_payment_routes_send_system_notice_then_delivery_result(self):
+        for route in ("chat", "card_update"):
+            with self.subTest(route=route):
+                self.route = route
+                self.messages.clear()
+                self.live._handle_auto_delivery_from_message.reset_mock()
+                await self.live.handle_message({}, None)
+                self.assertEqual(self.messages, ["系统|[我已付款，等待你发货]", "结果|发货成功"])
+                self.live._handle_auto_delivery_from_message.assert_awaited_once()
+                self.service.get_reply.assert_not_awaited()
+
+    async def test_payment_notices_respect_independent_switches_and_filter(self):
+        for route in ("chat", "card_update"):
+            self.route = route
+            for system, delivery, filtered, expected in [
+                (False, True, False, ["结果|发货成功"]),
+                (True, False, False, ["系统|[我已付款，等待你发货]"]),
+                (False, False, False, []),
+                (True, True, True, ["结果|发货成功"]),
+            ]:
+                with self.subTest(route=route, system=system, delivery=delivery, filtered=filtered):
+                    self.messages.clear()
+                    self.config.update(system_enabled=system, delivery_enabled=delivery)
+                    self.service.get_filter_keywords.return_value = ["等待你发货"] if filtered else []
+                    await self.live.handle_message({}, None)
+                    self.assertEqual(self.messages, expected)
+
+    async def test_auto_confirm_disabled_still_notifies_payment_without_delivery(self):
+        self.auto_confirm = False
+        for route in ("chat", "card_update"):
+            with self.subTest(route=route):
+                self.route = route
+                self.messages.clear()
+                await self.live.handle_message({}, None)
+                self.assertEqual(self.messages, ["系统|[我已付款，等待你发货]"])
+                self.live._handle_auto_delivery_from_message.assert_not_awaited()
+
+    async def test_payment_notification_error_does_not_prevent_delivery(self):
+        with patch("common.utils.notification_utils.send_bark_notification",
+                   new=AsyncMock(side_effect=RuntimeError("通知服务超时"))):
+            for route in ("chat", "card_update"):
+                with self.subTest(route=route):
+                    self.route = route
+                    self.messages.clear()
+                    self.live._handle_auto_delivery_from_message.reset_mock()
+                    await self.live.handle_message({}, None)
+                    self.live._handle_auto_delivery_from_message.assert_awaited_once()
+                    self.assertEqual(self.messages, ["结果|发货成功"])
+
+    async def test_shipped_update_and_plain_text_do_not_start_a_new_delivery(self):
+        for route in ("chat", "card_update"):
+            self.route = route
+            self.payload.update(send_message="[你已发货]", is_plain_text=False)
+            await self.live.handle_message({}, None)
+            self.assertEqual(self.messages[-1], "系统|[你已发货]")
+            self.payload.update(send_message="[我已付款，等待你发货]", is_plain_text=True)
+            self.messages.clear()
+            await self.live.handle_message({}, None)
+            self.assertEqual(self.messages, [])
+            self.live._handle_auto_delivery_from_message.assert_not_awaited()
 
 
 if __name__ == "__main__":

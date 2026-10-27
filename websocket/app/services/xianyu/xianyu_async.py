@@ -924,6 +924,8 @@ class XianyuAsync:
                                 f"【{self.cookie_id}】普通文本不触发自动发货: {send_message}"
                             )
                             return
+                        # 先发送付款系统通知；发货完成后由发货流程另发结果通知。
+                        await auto_reply_service.handle_chat_message(parsed_message, ws)
                         # 检查是否启用自动确认发货
                         if self.is_auto_confirm_enabled() or self.is_only_send_card_enabled():
                             logger.info(f"【{self.cookie_id}】✅ 触发自动发货流程: {send_message}")
@@ -934,8 +936,6 @@ class XianyuAsync:
                             await self._record_auto_confirm_disabled_reason(
                                 self._extract_order_id(raw_message)
                             )
-                        # 自动发货消息不进行自动回复，但仍然发送通知
-                        # auto_reply_service.handle_chat_message 中已经处理了通知发送
                         return
                     
                     # 确认收货消息不单独处理，由评价请求消息统一触发确认收货回复
@@ -978,6 +978,8 @@ class XianyuAsync:
                                 f"【{self.cookie_id}】普通文本不触发自动发货: {send_message}"
                             )
                             return
+                        # 卡片更新入口同样保留付款系统通知。
+                        await auto_reply_service.handle_chat_message(parsed_message, ws)
                         if self.is_auto_confirm_enabled() or self.is_only_send_card_enabled():
                             logger.info(f"【{self.cookie_id}】✅ 卡片更新消息触发自动发货流程: {send_message}")
                             await self._handle_auto_delivery_from_message(parsed_message, ws)
