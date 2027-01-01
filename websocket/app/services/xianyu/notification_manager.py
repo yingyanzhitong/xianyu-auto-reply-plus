@@ -16,6 +16,7 @@ from loguru import logger
 
 from common.utils.notification_utils import (
     parse_notification_config,
+    send_channel_notification,
     send_dingtalk_notification,
     send_feishu_notification,
     send_bark_notification,
@@ -28,8 +29,44 @@ from common.utils.notification_utils import (
 from common.services.token_api_mode import TOKEN_API_NAMES
 from common.utils.text_utils import safe_str
 from common.utils.notification_context import get_notification_item_name
-from common.utils.notification_message import get_chat_notification_type
+from common.utils.notification_message import get_chat_notification_type, is_order_progress_message
 from common.utils.notification_template import is_notification_type_enabled, render_notification_template
+
+
+ORDER_MERGE_SECONDS = 60
+# 聊天和发货使用不同的通知实例，同一事件循环内共享待发送的订单通知。
+_pending_orders: dict[tuple, tuple[float, asyncio.Task]] = {}
+
+
+def defer_order_notification(account_id: str, order_id: str | None, notification: dict,
+                             config: dict, message: str) -> bool:
+    """在渠道过滤和模板渲染后合并，等待期间不阻塞自动发货。"""
+    channel_id = notification.get("channel_id")
+    if config.get("order_merge_enabled") is not True or not order_id or channel_id is None:
+        return False
+
+    loop = asyncio.get_running_loop()
+    key = (loop, account_id, channel_id, str(order_id))
+    now = loop.time()
+    previous = _pending_orders.get(key)
+    # 超过截止时间的通知可能正在发送，不再取消。
+    if previous and now < previous[0]:
+        previous[1].cancel()
+
+    deadline = now + ORDER_MERGE_SECONDS
+
+    async def send_latest():
+        try:
+            await asyncio.sleep(deadline - loop.time())
+            await send_channel_notification(notification["channel_type"], config, message)
+        except Exception as exc:
+            logger.error("订单通知发送失败，账号 {}，渠道 {}: {}", account_id, channel_id, exc)
+        finally:
+            if _pending_orders.get(key) == (deadline, asyncio.current_task()):
+                del _pending_orders[key]
+
+    _pending_orders[key] = (deadline, loop.create_task(send_latest()))
+    return True
 
 
 class NotificationManager:
@@ -63,7 +100,8 @@ class NotificationManager:
 
     async def send_notification(self, send_user_name: str, send_user_id: str,
                                send_message: str, item_id: str = None, chat_id: str = None,
-                               reply: str = "", ai_reply: str = "", ai_reply_status: str = ""):
+                               reply: str = "", ai_reply: str = "", ai_reply_status: str = "",
+                               order_id: str = None):
         """发送消息通知"""
         try:
             from common.db.compat import db_manager
@@ -87,6 +125,10 @@ class NotificationManager:
 
             # 生成通知唯一标识
             notification_key = f"{chat_id or 'unknown'}_{send_user_id}_{send_message}"
+            if not is_order_progress_message(send_message):
+                order_id = None
+            if order_id:
+                notification_key += f"_{order_id}"
             notification_hash = hashlib.md5(notification_key.encode('utf-8')).hexdigest()
             
             async with self.notification_lock:
@@ -150,6 +192,7 @@ class NotificationManager:
                 notification_msg,
                 template_type="chat",
                 notification_type=get_chat_notification_type(send_message),
+                order_id=order_id,
                 template_context={
                     "account": account_desc,
                     "account_id": self.cookie_id,
@@ -251,6 +294,7 @@ class NotificationManager:
                 notifications,
                 notification_message,
                 template_type="delivery",
+                order_id=order_id,
                 template_context={
                     "account": account_desc,
                     "account_id": self.cookie_id,
@@ -439,7 +483,7 @@ class NotificationManager:
 
     async def _send_to_channels(self, notifications: list, message: str, attachment_path: str = None,
                                 template_type: str = None, template_context: dict = None,
-                                notification_type: str = None) -> bool:
+                                notification_type: str = None, order_id: str = None) -> bool:
         """发送通知到各个渠道
         
         Args:
@@ -473,6 +517,10 @@ class NotificationManager:
                     template_context or {},
                     message,
                 ) if template_type else message
+
+                if defer_order_notification(self.cookie_id, order_id, notification, config_data, channel_message):
+                    notification_sent = True
+                    continue
 
                 if channel_type in ('ding_talk', 'dingtalk'):
                     await send_dingtalk_notification(config_data, channel_message)

@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import unittest
 from pathlib import Path
@@ -326,12 +327,11 @@ class PaidDeliveryRoutingTest(unittest.IsolatedAsyncioTestCase):
             "chat_template": "系统|{{message}}", "delivery_template": "结果|{{result}}",
         }
         self.messages = []
+        self.channels = [{"channel_id": 1, "enabled": True, "channel_type": "bark", "channel_config": self.config}]
         patches = [
             ("app.services.xianyu.message_handler.MessageHandler", {"return_value": self.handler}),
             ("app.services.xianyu.auto_reply_service.AutoReplyService", {"return_value": self.service}),
-            ("common.db.compat.db_manager.get_account_notifications", {"return_value": [
-                {"enabled": True, "channel_type": "bark", "channel_config": self.config},
-            ]}),
+            ("common.db.compat.db_manager.get_account_notifications", {"return_value": self.channels}),
             ("common.db.compat.db_manager.get_cookie_details", {"return_value": {}}),
             ("common.db.compat.db_manager.get_item_info", {"return_value": {"item_title": "测试商品"}}),
             ("common.db.compat.db_manager.get_message_filter_keywords", {"return_value": []}),
@@ -355,6 +355,110 @@ class PaidDeliveryRoutingTest(unittest.IsolatedAsyncioTestCase):
         await NotificationManager(self.live.cookie_id).send_delivery_failure_notification(
             "测试买家", "buyer", "item-paid", "发货成功", "chat-paid", order_id="order-paid",
         )
+
+    async def advance(self, seconds):
+        # 先注册定时器，推进虚拟时间后等待到期回调及其唤醒的发送任务。
+        await asyncio.sleep(0)
+        self.clock.return_value += seconds
+        loop = asyncio.get_running_loop()
+        tick = loop.create_future()
+        loop.call_later(0, tick.set_result, None)
+        await tick
+        await asyncio.sleep(0)
+
+    def enable_merge(self):
+        self.config["order_merge_enabled"] = True
+        loop = asyncio.get_running_loop()
+        self.enterContext(patch.object(loop, "slow_callback_duration", float("inf")))
+        self.clock = self.enterContext(patch.object(loop, "time", return_value=loop.time()))
+
+    async def test_order_merge_restarts_after_each_notice_without_delaying_delivery(self):
+        self.enable_merge()
+        self.payload["send_message"] = "[我已拍下，待付款]"
+        await self.live.handle_message({}, None)
+        await self.advance(8)
+        self.route = "card_update"
+        self.payload["send_message"] = "[我已付款，等待你发货]"
+        await self.live.handle_message({}, None)
+        self.live._handle_auto_delivery_from_message.assert_awaited_once()
+        await self.advance(59)
+        self.assertEqual(self.messages, [])
+        await self.advance(1)
+        self.assertEqual(self.messages, ["结果|发货成功"])
+
+    async def test_payment_and_delivery_14_seconds_apart_only_send_delivery(self):
+        self.enable_merge()
+        self.auto_confirm = False
+        self.payload["send_message"] = "[我已拍下，待付款]"
+        await self.live.handle_message({}, None)
+        await self.advance(8)
+        self.payload["send_message"] = "[我已付款，等待你发货]"
+        await self.live.handle_message({}, None)
+        await self.advance(14)
+        await self.deliver_successfully(None, None)
+        await self.advance(59)
+        self.assertEqual(self.messages, [])
+        await self.advance(1)
+        self.assertEqual(self.messages, ["结果|发货成功"])
+
+    async def test_payment_and_delivery_over_a_minute_apart_both_arrive(self):
+        self.enable_merge()
+        self.auto_confirm = False
+        await self.live.handle_message({}, None)
+        await self.advance(61)
+        self.assertEqual(self.messages, ["系统|[我已付款，等待你发货]"])
+        await self.deliver_successfully(None, None)
+        await self.advance(60)
+        self.assertEqual(self.messages, ["系统|[我已付款，等待你发货]", "结果|发货成功"])
+
+    async def test_order_links_merge_across_routes_but_refunds_stay_immediate(self):
+        self.enable_merge()
+        self.auto_confirm = False
+        del self.live._extract_order_id  # 使用实际订单号提取逻辑
+        self.payload.update(send_message="[我已拍下，待付款]", raw_message={
+            "1": {"6": {"3": {"5": '{"dxCard":{"item":{"main":{"targetUrl":"order_detail?id=12345678901"}}}}'}}},
+        })
+        await self.live.handle_message({}, None)
+        await self.advance(8)
+        self.route = "card_update"
+        self.payload.update(send_message="[我已付款，等待你发货]", raw_message={
+            "4": {"targetUrl": "order?orderId=12345678901"},
+        })
+        await self.live.handle_message({}, None)
+        await self.advance(8)
+        self.payload["send_message"] = "[买家申请退款]"
+        await self.live.handle_message({}, None)
+        self.assertEqual(self.messages, ["系统|[买家申请退款]"])
+        await self.advance(52)
+        self.assertEqual(self.messages, ["系统|[买家申请退款]", "系统|[我已付款，等待你发货]"])
+
+    async def test_order_merge_is_per_channel_account_and_order(self):
+        self.enable_merge()
+        self.channels.append({**self.channels[0], "channel_id": 2, "channel_config": {
+            **self.config, "chat_template": "渠道2|{{message}}",
+        }})
+        self.channels.append({**self.channels[0], "channel_id": 3, "channel_config": {
+            "chat_template": "即时|{{message}}",
+        }})
+        for account, order in [("seller-a", "1"), ("seller-a", "2"), ("seller-b", "1")]:
+            await NotificationManager(account).send_notification(
+                "买家", "buyer", "[我已拍下，待付款]", "item", "chat", order_id=order,
+            )
+        self.assertEqual(self.messages, ["即时|[我已拍下，待付款]"] * 3)
+        await self.advance(60)
+        self.assertCountEqual(self.messages[3:], ["系统|[我已拍下，待付款]", "渠道2|[我已拍下，待付款]"] * 3)
+
+    async def test_disabled_delivery_and_unrelated_messages_do_not_replace_payment(self):
+        self.enable_merge()
+        self.config.update(delivery_enabled=False, chat_enabled=True)
+        await self.live.handle_message({}, None)
+        self.live._extract_order_id = lambda message: ""
+        self.payload["send_message"] = "[我已拍下，待付款]"
+        await self.live.handle_message({}, None)
+        await self.service._send_notification("买家", "buyer", "你好", "chat", "item", "时间")
+        self.assertEqual(self.messages, ["系统|[我已拍下，待付款]", "系统|你好"])
+        await self.advance(60)
+        self.assertEqual(self.messages[-1], "系统|[我已付款，等待你发货]")
 
     async def test_both_payment_routes_send_system_notice_then_delivery_result(self):
         for route in ("chat", "card_update"):

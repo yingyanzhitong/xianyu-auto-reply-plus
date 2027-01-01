@@ -52,12 +52,23 @@ def _normalize_system_message(message: str) -> str:
     return message.strip().strip('[]【】').replace(',', '，').strip()
 
 
-_SYSTEM_NOTIFICATION_MESSAGES = {
+_ORDER_PROGRESS_MESSAGES = {
     _normalize_system_message(message)
-    for message in SYSTEM_MESSAGES_TO_SKIP + AUTO_DELIVERY_KEYWORDS + [
-        '买家已拍下，待付款', '[买家已付款]', '[付款完成]',
-        '快给ta一个评价吧~', '快给ta一个评价吧～',
+    for message in AUTO_DELIVERY_KEYWORDS + [
+        '我已拍下，待付款', '买家已拍下，待付款', '买家已付款', '付款完成',
+        '你已发货', '已发货',
     ]
+}
+
+
+def is_order_progress_message(message: str) -> bool:
+    """仅合并下单到发货的交易提醒，退款等其他系统信息仍即时推送。"""
+    return _normalize_system_message(message) in _ORDER_PROGRESS_MESSAGES
+
+
+_SYSTEM_NOTIFICATION_MESSAGES = _ORDER_PROGRESS_MESSAGES | {
+    _normalize_system_message(message)
+    for message in SYSTEM_MESSAGES_TO_SKIP + ['快给ta一个评价吧~', '快给ta一个评价吧～']
 }
 
 

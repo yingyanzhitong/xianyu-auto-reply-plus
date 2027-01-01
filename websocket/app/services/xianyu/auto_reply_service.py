@@ -37,7 +37,7 @@ from common.db.redis_client import distributed_lock
 from common.utils.default_reply_api import call_reply_api
 from common.utils.notification_context import get_notification_item_name
 from common.utils.notification_message import (
-    SYSTEM_MESSAGES_TO_SKIP, AUTO_DELIVERY_KEYWORDS, get_chat_notification_type,
+    SYSTEM_MESSAGES_TO_SKIP, AUTO_DELIVERY_KEYWORDS, get_chat_notification_type, is_order_progress_message,
 )
 from common.utils.notification_template import is_notification_type_enabled, render_notification_template
 from common.services.remote_location_message_api import (
@@ -46,6 +46,7 @@ from common.services.remote_location_message_api import (
 )
 from common.utils.default_reply_location import validate_external_contact_fields
 
+from app.services.xianyu.notification_manager import defer_order_notification
 from app.services.xianyu.resource_manager import pause_manager
 from app.services.xianyu.auto_reply_log_service import AutoReplyLogService
 
@@ -620,6 +621,12 @@ class AutoReplyService:
                     pause_manager.pause_chat(chat_id, self.cookie_id)
                 return
 
+            order_id = None
+            if not parsed_message.get("is_plain_text") and is_order_progress_message(send_message):
+                order_id = parsed_message.get("order_id")
+                if not order_id and "raw_message" in parsed_message:
+                    order_id = self.xianyu_instance._extract_order_id(parsed_message["raw_message"])
+
             # 2. 检查是否是系统消息（参照旧框架message_handler_core.py）
             # 这些系统消息不需要自动回复
             if self.is_system_message_to_skip(send_message):
@@ -637,6 +644,7 @@ class AutoReplyService:
                         chat_id=chat_id,
                         item_id=item_id,
                         msg_time=msg_time,
+                        order_id=order_id,
                         is_system_message=True,
                     )
                 return
@@ -658,6 +666,7 @@ class AutoReplyService:
                         chat_id=chat_id,
                         item_id=item_id,
                         msg_time=msg_time,
+                        order_id=order_id,
                         is_system_message=True,
                     )
                 return
@@ -683,6 +692,7 @@ class AutoReplyService:
                             chat_id=chat_id,
                             item_id=item_id,
                             msg_time=msg_time,
+                            order_id=order_id,
                         )
                     return
             # 商品ID不存在时继续执行原有逻辑
@@ -922,6 +932,7 @@ class AutoReplyService:
                     chat_id=chat_id,
                     item_id=item_id,
                     msg_time=msg_time,
+                    order_id=order_id,
                     reply=log_payload.get("reply_text") or log_payload.get("reply_image_url") or "",
                     ai_reply=reply if log_payload.get("reply_strategy") == "ai" else "",
                     ai_reply_status=self._get_ai_reply_status(log_payload),
@@ -1063,6 +1074,7 @@ class AutoReplyService:
         ai_reply: str = "",
         ai_reply_status: str = "",
         is_system_message: bool = False,
+        order_id: str | None = None,
     ) -> None:
         """发送消息通知
         
@@ -1077,6 +1089,7 @@ class AutoReplyService:
             ai_reply: 大模型生成的回复内容；非 AI 回复时为空
             ai_reply_status: AI 回复禁止或暂停状态
             is_system_message: 是否已识别为平台系统信息
+            order_id: 下单、付款或发货提醒对应的订单号
         """
         try:
             from common.db.compat import db_manager
@@ -1144,19 +1157,8 @@ class AutoReplyService:
                     channel_type = notification.get('channel_type', '')
                     channel_config = notification.get('channel_config', {}) or {}
                     
-                    # 使用公共通知工具函数
-                    from common.utils.notification_utils import (
-                        parse_notification_config,
-                        send_dingtalk_notification,
-                        send_feishu_notification,
-                        send_bark_notification,
-                        send_email_notification,
-                        send_webhook_notification,
-                        send_wechat_notification,
-                        send_telegram_notification,
-                        send_pushplus_notification
-                    )
-                    
+                    from common.utils.notification_utils import parse_notification_config, send_channel_notification
+
                     config_data = parse_notification_config(channel_config)
                     if not is_notification_type_enabled(config_data, notification_type):
                         continue
@@ -1167,25 +1169,9 @@ class AutoReplyService:
                         notification_content,
                     )
                     
-                    if channel_type in ('dingtalk', 'ding_talk'):
-                        await send_dingtalk_notification(config_data, channel_message)
-                    elif channel_type in ('feishu', 'lark'):
-                        await send_feishu_notification(config_data, channel_message)
-                    elif channel_type == 'bark':
-                        await send_bark_notification(config_data, channel_message)
-                    elif channel_type == 'email':
-                        await send_email_notification(config_data, channel_message)
-                    elif channel_type == 'webhook':
-                        await send_webhook_notification(config_data, channel_message)
-                    elif channel_type in ('wechat', 'wechat_work'):
-                        await send_wechat_notification(config_data, channel_message)
-                    elif channel_type == 'telegram':
-                        await send_telegram_notification(config_data, channel_message)
-                    elif channel_type == 'pushplus':
-                        await send_pushplus_notification(config_data, channel_message)
-                    else:
-                        logger.warning(f"【{self.cookie_id}】不支持的通知渠道类型: {channel_type}")
-                        
+                    if not defer_order_notification(self.cookie_id, order_id, notification, config_data, channel_message):
+                        await send_channel_notification(channel_type, config_data, channel_message)
+
                 except Exception as e:
                     logger.error(f"【{self.cookie_id}】发送{channel_type}通知失败: {e}")
                     

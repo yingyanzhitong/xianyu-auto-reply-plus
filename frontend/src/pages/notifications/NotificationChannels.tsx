@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import type { FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Bell, RefreshCw, Plus, Edit2, Trash2, Send, Settings, MessageCircle, Mail, Link, Smartphone, X, Loader2 } from 'lucide-react'
 import { getNotificationChannels, deleteNotificationChannel, updateNotificationChannel, testNotificationChannel, addNotificationChannel } from '@/api/notifications'
@@ -107,9 +108,9 @@ const channelTypes = [
 type ChannelType = typeof channelTypes[number]['type']
 
 type NotificationTemplateType = 'chat' | 'delivery' | 'account' | 'daily_summary'
-type NotificationType = NotificationTemplateType | 'system'
+type NotificationType = NotificationTemplateType | 'system' | 'order_merge'
 
-const notificationTypes: NotificationType[] = ['chat', 'system', 'delivery', 'account', 'daily_summary']
+const notificationTypes: NotificationType[] = ['chat', 'system', 'delivery', 'account', 'daily_summary', 'order_merge']
 
 const templateConfigKeys: Record<NotificationTemplateType, string> = {
   chat: 'chat_template',
@@ -121,6 +122,7 @@ const templateConfigKeys: Record<NotificationTemplateType, string> = {
 const defaultNotificationEnabled: Record<NotificationType, boolean> = {
   chat: true,
   system: true,
+  order_merge: false,
   delivery: true,
   account: true,
   daily_summary: false,
@@ -316,6 +318,7 @@ const channelTypeLabels: Record<string, string> = Object.fromEntries(
 )
 
 export function NotificationChannels() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const { addToast } = useUIStore()
   const { isAuthenticated, token, _hasHydrated } = useAuthStore()
   const [loading, setLoading] = useState(true)
@@ -459,6 +462,16 @@ export function NotificationChannels() {
     setFormEnabled(channel.enabled)
     setIsModalOpen(true)
   }
+
+  useEffect(() => {
+    const channelId = searchParams.get('edit')
+    if (!channelId) return
+    const channel = channels.find((item) => item.id === channelId)
+    if (channel) {
+      openEditModal(channel)
+      setSearchParams({}, { replace: true })
+    }
+  }, [channels, searchParams, setSearchParams])
 
   const closeModal = () => {
     setIsModalOpen(false)
@@ -715,6 +728,19 @@ export function NotificationChannels() {
                   />
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                     {getConfigHint(selectedType)}
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <NotificationToggle
+                    label="合并同一订单通知"
+                    enabled={formNotificationEnabled.order_merge}
+                    onToggle={() => setFormNotificationEnabled((enabled) => ({
+                      ...enabled,
+                      order_merge: !enabled.order_merge,
+                    }))}
+                  />
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    同一订单的拍下、付款和发货通知每次等待 1 分钟。期间有新通知就重新计时，只推送最后一条。普通聊天不受影响。
                   </p>
                 </div>
                 <div className="border-t border-slate-200 dark:border-slate-700 pt-4 space-y-4">

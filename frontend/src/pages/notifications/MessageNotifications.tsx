@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import type { FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Mail, RefreshCw, Plus, Trash2, Power, PowerOff, X, Loader2 } from 'lucide-react'
 import { getMessageNotifications, setMessageNotification, getNotificationChannels, deleteMessageNotification } from '@/api/notifications'
@@ -199,6 +200,12 @@ export function MessageNotifications() {
                     </td>
                     <td className="text-sm">
                       {notification.channel_name || `渠道 ${notification.channel_id}`}
+                      <Link
+                        to={`/notification-channels?edit=${notification.channel_id}`}
+                        className="block text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        设置订单通知合并
+                      </Link>
                     </td>
                     <td>
                       {notification.enabled ? (
